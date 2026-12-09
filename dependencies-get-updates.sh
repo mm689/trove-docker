@@ -2,17 +2,21 @@
 
 # Check for any updates to package lists.
 
+cd "$(dirname "$0")"
 rm -rf trove
-git clone --depth 1 git@github.com:mm689/trove.git trove
+if [[ -n "$GIT_IDENTITY_TROVE" ]]; then
+  # CircleCI holds a deploy key per repo, so name the one for trove.
+  ssh-agent bash -c "ssh-add $GIT_IDENTITY_TROVE && git clone --depth 1 git@github.com:mm689/trove.git trove"
+else
+  git clone --depth 1 git@github.com:mm689/trove.git trove
+fi
 
 # Retrieve package-list.r from the trove repo (with comments from this repo).
 cp -p package-list.r package-list.trove-docker.r
-head -n $(grep -n "^#" package-list.trove-docker.r | tail -1 | cut -d: -f1) package-list.trove-docker.r >package-list.r
+head -n "$(grep -n "^#" package-list.trove-docker.r | tail -1 | cut -d: -f1)" package-list.trove-docker.r >package-list.r
 tail -n +$(($(grep -n "^#" trove/package-list.r | tail -1 | cut -d: -f1) + 1)) trove/package-list.r >>package-list.r
 
 cd trove
-# No need to track node.js packages: CircleCI caching renders them mostly bloat.
-#make package-list.js
 cp -p package-list.extra.r ~-
 cp -p r_api/package-list.r ~-/package-list.lambda.r
 cd ~-
@@ -48,9 +52,8 @@ fi
 
 # Tidy up a bit.
 rm -f package-list.extra.r package-list.trove-docker.r package-list.orig.r
-git reset
 git add package-list*.r
-if [ -z "$(git diff --cached)" ]; then
+if [ -z "$(git diff --cached -- package-list*.r)" ]; then
   echo "No changes to package lists detected" >&2
   exit 0
 fi
@@ -58,16 +61,16 @@ fi
 # Generate and apply a pretty commit message.
 
 # Gather the list of file extensions affected
-extensions=$(git diff --cached --name-only | sed -E 's/.*[.]([^.]+)$/\1/')
+extensions=$(git diff --cached --name-only -- package-list*.r | sed -E 's/.*[.]([^.]+)$/\1/')
 # Make the extensions list unique and put it on one line
-extensions=$(echo "$extensions" | tr [a-z] [A-Z] | sort | uniq | tr '\n' ',')
+extensions=$(echo "$extensions" | tr '[:lower:]' '[:upper:]' | sort | uniq | tr '\n' ',')
 # Put nice separators between the extensions
 extensions=$(echo $extensions | rev | sed 's/^,//;s/,/ dna /;s/,/ ,/g' | rev)
 # Generate an 's' if the list of affected files, minus the first, isn't empty
-plural=$(git diff --cached --name-only | tail -n +2)
+plural=$(git diff --cached --name-only -- package-list*.r | tail -n +2)
 plural=$(echo "$plural" | grep . >/dev/null && echo "s" || echo "")
 # Commit.
-git commit -m "[Automatic] Update $extensions package list$plural"
+git commit -m "[Automatic] Update $extensions package list$plural" -- package-list*.r
 
 if [[ "$1" == "--ci" ]]; then
     if [[ -n "$GIT_IDENTITY_TROVE_DOCKER" ]]; then

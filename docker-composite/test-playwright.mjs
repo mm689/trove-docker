@@ -5,12 +5,10 @@ import { chromium } from 'playwright'
 const browser = await chromium.launch()
 const page = await browser.newPage()
 
-let errorCaught = false
-page.on('pageerror', () => { errorCaught = true })
-
-// Navigate to a page with a deliberate JS error
+// Navigate to a page with a deliberate JS error, and wait for Playwright to report it
+const pageError = page.waitForEvent('pageerror', { timeout: 10000 }).then(() => true, () => false)
 await page.goto('data:text/html,<script>undefined.forceError()</script>')
-await page.waitForTimeout(100) // Give error handler time to fire
+const errorCaught = await pageError
 
 await browser.close()
 

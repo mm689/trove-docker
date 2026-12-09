@@ -2,13 +2,18 @@ SHELL=/bin/bash -o pipefail
 REPO_USERNAME=trovediary
 IMAGE_TAG=$(shell git rev-parse HEAD)
 IMAGE_NAME=${REPO_USERNAME}/$*:${IMAGE_TAG}
+# Every image targets amd64 (CI and the Lambda runtime), including builds on Apple Silicon.
+DOCKER_BUILD=docker build --platform linux/amd64
+# An image tag plus the digest its push recorded, if any, so tests and later builds use exactly that image.
+digest-file = digests/$(subst :,_,$(subst /,_,$(1)))
+image-ref = $(1)$(shell [ -f '$(call digest-file,$(1))' ] && printf '@%s' "$$(cat '$(call digest-file,$(1))')")
 
 # TOP-LEVEL RULES
 
-build: build-docker-node-base build-docker-tex-dojo build-docker-r-base build-docker-composite
+build: build-docker-node-base build-docker-tex-dojo build-docker-r-base build-docker-r-lambda build-docker-composite
 	$(MAKE) build-docker-node-dojo build-docker-r-dojo
 
-push: push-docker-node-base build-docker-tex-dojo push-docker-r-base push-docker-composite
+push: push-docker-node-base push-docker-tex-dojo push-docker-r-base push-docker-r-lambda push-docker-composite
 	$(MAKE) push-docker-node-dojo push-docker-r-dojo
 
 
@@ -29,38 +34,38 @@ push-docker-tex-dojo docker-push-tex-dojo:
 
 # IMAGE-SPECIFIC RULES
 
-test-docker-r-dojo test-docker-trove-r-dojo: docker-trove-r-dojo.image.txt
-	dojo -image $(shell cat $<) docker-r-dojo/tests/test.sh
+test-docker-r-dojo test-docker-trove-r-dojo:
+	dojo -image $(call image-ref,$(REPO_USERNAME)/trove-r-dojo:$(IMAGE_TAG)) docker-r-dojo/tests/test.sh
 
-test-docker-r-% test-docker-trove-r-%: docker-trove-r-%.image.txt
-	dojo -image $(shell cat $<) --docker-options "-w /dojo/work --entrypoint bash" docker-r-dojo/tests/test.sh
+test-docker-r-% test-docker-trove-r-%:
+	dojo -image $(call image-ref,$(REPO_USERNAME)/trove-r-$*:$(IMAGE_TAG)) --docker-options "-w /dojo/work --entrypoint bash" docker-r-dojo/tests/test.sh
 
-test-docker-node-base test-docker-trove-node-base: docker-trove-node-base.image.txt
-	dojo -image $(shell cat $<) --docker-options "-w /dojo/work/docker-node-dojo" make test
+test-docker-node-base test-docker-trove-node-base:
+	dojo -image $(call image-ref,$(REPO_USERNAME)/trove-node-base:$(IMAGE_TAG)) --docker-options "-w /dojo/work/docker-node-dojo" make test
 
-test-docker-node-dojo test-docker-trove-node-dojo: docker-trove-node-dojo.image.txt
-	dojo -image $(shell cat $<) "cd docker-node-dojo && make test"
+test-docker-node-dojo test-docker-trove-node-dojo:
+	dojo -image $(call image-ref,$(REPO_USERNAME)/trove-node-dojo:$(IMAGE_TAG)) "cd docker-node-dojo && make test"
 
-test-docker-tex-dojo: docker-tex-dojo.image.txt
-	dojo -image $(shell cat $<) ./docker-tex-dojo/test.sh
+test-docker-tex-dojo:
+	dojo -image $(call image-ref,$(REPO_USERNAME)/tex-dojo:$(IMAGE_TAG)) ./docker-tex-dojo/test.sh
 
 test-docker-composite: test-docker-composite-node test-docker-composite-r test-docker-composite-playwright test-docker-composite-terraform
-test-docker-composite-node: docker-composite.dojo.image.txt
-	dojo -image $(shell cat $<) "cd docker-node-dojo && make test"
-test-docker-composite-r: docker-composite.dojo.image.txt
-	dojo -image $(shell cat $<) docker-r-dojo/tests/test.r
-test-docker-composite-playwright: docker-composite.dojo.image.txt
-	dojo -image $(shell cat $<) "cd docker-composite && yarn install --frozen-lockfile && ./test-playwright.mjs"
+test-docker-composite-node:
+	dojo -image $(call image-ref,$(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG)) "cd docker-node-dojo && make test"
+test-docker-composite-r:
+	dojo -image $(call image-ref,$(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG)) docker-r-dojo/tests/test.r
+test-docker-composite-playwright:
+	dojo -image $(call image-ref,$(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG)) "cd docker-composite && yarn install --frozen-lockfile && ./test-playwright.mjs"
 test-docker-composite-terraform: test-docker-composite-terraform-dojo test-docker-composite-circleci
 
-test-docker-composite-terraform-dojo: docker-composite.dojo.image.txt
+test-docker-composite-terraform-dojo:
 	rm -rf docker-composite/.terraform/
-	dojo -image $(shell cat $<) "cd docker-composite && terraform init" | tee tf.dojo.log
+	dojo -image $(call image-ref,$(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG)) "cd docker-composite && terraform init" | tee tf.dojo.log
 	@$(MAKE) -s test-docker-composite-terraform-check-dojo
 
-test-docker-composite-circleci: docker-composite.circleci.image.txt
+test-docker-composite-circleci:
 	rm -rf docker-composite/.terraform/
-	docker run --rm -i --name circleci-test trovediary/trove-composite:circleci-$(IMAGE_TAG) bash -c "cd /home/circleci/test && make test" 2>&1 | tee tf.circleci.log
+	docker run --rm -i --name circleci-test $(call image-ref,$(REPO_USERNAME)/trove-composite:circleci-$(IMAGE_TAG)) bash -c "cd /home/circleci/test && make test" 2>&1 | tee tf.circleci.log
 	grep "Cloning into 'repo'" tf.circleci.log
 	@$(MAKE) -s test-docker-composite-terraform-check-circleci
 
@@ -76,37 +81,26 @@ test-docker-composite-terraform-check-%: tf.%.log
 
 # IMAGE GENERATION
 
-pull-composite-%-if-available:
-	@echo "Attempting to pull existing trove-$* image, for caching..."
-	docker pull $(REPO_USERNAME)/trove-composite:$*-$(IMAGE_TAG) || true
-
-pull-%-if-available:
-	@echo "Attempting to pull existing trove-$* image, for caching..."
-	docker pull $(REPO_USERNAME)/trove-$*:$(IMAGE_TAG) || true
-
 build-docker-% docker-build-%: Dockerfile-trove-%
 	@$(MAKE) --no-print-directory docker-build-trove-$*
 
 build-docker-% docker-build-%: Dockerfile-%
-	docker build -f $< -t ${IMAGE_NAME} $(shell \
-		[[ "$*" == *dojo ]] && echo "--build-arg BASE_IMAGE_TAG=${IMAGE_TAG}") .
-	echo ${IMAGE_NAME} >docker-$*.image.txt
+	$(DOCKER_BUILD) -f $< -t ${IMAGE_NAME} \
+		$(if $(filter trove-%-dojo,$*),--build-arg BASE_IMAGE=$(call image-ref,$(REPO_USERNAME)/$(subst -dojo,-base,$*):$(IMAGE_TAG))) .
 
 build-docker-composite docker-build-composite:
-	docker build -f Dockerfile-trove-r-base -t $(REPO_USERNAME)/trove-composite:r-base-$(IMAGE_TAG) . 2>&1 | tee docker-r-base.log
-	docker build -f Dockerfile-trove-node-base -t $(REPO_USERNAME)/trove-composite:node-$(IMAGE_TAG) --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:r-base-$(IMAGE_TAG) .
-	docker build -f Dockerfile-composite-misc -t $(REPO_USERNAME)/trove-composite:misc-$(IMAGE_TAG) --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:node-$(IMAGE_TAG) .
-	docker build -f Dockerfile-trove-r-dojo -t $(REPO_USERNAME)/trove-composite:pre-dojo-$(IMAGE_TAG) --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:misc-$(IMAGE_TAG) .
-	docker build -f Dockerfile-composite-final -t $(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG) --build-arg USERNAME=dojo --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:pre-dojo-$(IMAGE_TAG) .
-	echo "$(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG)" >docker-composite.dojo.image.txt
-	docker build -f Dockerfile-composite-circleci -t $(REPO_USERNAME)/trove-composite:pre-circleci-$(IMAGE_TAG) --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:misc-$(IMAGE_TAG) .
-	docker build -f Dockerfile-composite-final -t $(REPO_USERNAME)/trove-composite:circleci-$(IMAGE_TAG) --build-arg USERNAME=circleci --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:pre-circleci-$(IMAGE_TAG) .
-	echo "$(REPO_USERNAME)/trove-composite:circleci-$(IMAGE_TAG)" >docker-composite.circleci.image.txt
+	$(DOCKER_BUILD) -f Dockerfile-trove-r-base -t $(REPO_USERNAME)/trove-composite:r-base-$(IMAGE_TAG) . 2>&1 | tee docker-r-base.log
+	$(DOCKER_BUILD) -f Dockerfile-trove-node-base -t $(REPO_USERNAME)/trove-composite:node-$(IMAGE_TAG) --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:r-base-$(IMAGE_TAG) .
+	$(DOCKER_BUILD) -f Dockerfile-composite-misc -t $(REPO_USERNAME)/trove-composite:misc-$(IMAGE_TAG) --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:node-$(IMAGE_TAG) .
+	$(DOCKER_BUILD) -f Dockerfile-trove-r-dojo -t $(REPO_USERNAME)/trove-composite:pre-dojo-$(IMAGE_TAG) --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:misc-$(IMAGE_TAG) .
+	$(DOCKER_BUILD) -f Dockerfile-composite-final -t $(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG) --build-arg USERNAME=dojo --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:pre-dojo-$(IMAGE_TAG) .
+	$(DOCKER_BUILD) -f Dockerfile-composite-circleci -t $(REPO_USERNAME)/trove-composite:pre-circleci-$(IMAGE_TAG) --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:misc-$(IMAGE_TAG) .
+	$(DOCKER_BUILD) -f Dockerfile-composite-final -t $(REPO_USERNAME)/trove-composite:circleci-$(IMAGE_TAG) --build-arg USERNAME=circleci --build-arg BASE_IMAGE=$(REPO_USERNAME)/trove-composite:pre-circleci-$(IMAGE_TAG) .
 	@echo "Images built. You may need to update your terraform lockfile: see the README for details."
 
 terraform-update-lockfile:
 	docker run --rm -v $$(pwd):/home/circleci/project \
-	$$(cat docker-composite.circleci.image.txt) \
+	$(REPO_USERNAME)/trove-composite:circleci-$(IMAGE_TAG) \
 	bash -c "cd docker-composite && \
 		terraform providers lock \
 			-enable-plugin-cache \
@@ -121,52 +115,51 @@ enter-node-dojo:
 enter-r-dojo:
 	dojo -image trovediary/trove-r-dojo:$(IMAGE_TAG) bash
 
-docker-composite.%.image.txt:
-	echo "${REPO_USERNAME}/trove-composite:$*-${IMAGE_TAG}" >$@
-docker-%.image.txt:
-	echo ${IMAGE_NAME} >$@
 
 push-docker-composite docker-push-composite: push-docker-composite-circleci push-docker-composite-dojo
 	@echo "CircleCI and Dojo composite images successfully pushed."
 docker-push-composite-circleci push-docker-composite-circleci: login-dockerhub build-docker-composite
-	docker push $(REPO_USERNAME)/trove-composite:circleci-$(IMAGE_TAG)
+	$(call push-and-record,$(REPO_USERNAME)/trove-composite:circleci-$(IMAGE_TAG))
 docker-push-composite-dojo push-docker-composite-dojo: login-dockerhub build-docker-composite
-	docker push $(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG)
+	$(call push-and-record,$(REPO_USERNAME)/trove-composite:dojo-$(IMAGE_TAG))
 
 push-docker-% docker-push-%: Dockerfile-trove-%
 	@$(MAKE) --no-print-directory push-docker-trove-$*
 
 push-docker-% docker-push-%: build-docker-% login-dockerhub
-	docker push ${IMAGE_NAME}
+	$(call push-and-record,${IMAGE_NAME})
+
+# Push an image and record the digest the push itself reports, for tests, dependent builds and update-trove to use.
+define push-and-record
+	mkdir -p digests
+	docker push $(1) | tee /dev/stderr | sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' | tail -1 >$(call digest-file,$(1))
+	@test -s $(call digest-file,$(1)) || { echo "Error: pushing $(1) reported no digest" >&2; exit 1; }
+endef
 
 
 # REPOSITORY SYMBIOSIS
 
-dependencies-get-updates dependencies-push-update:
+dependencies-get-updates dependencies-push-updates:
 	./$@.sh
 
 dependencies-get-updates-ci:
 	./dependencies-get-updates.sh --ci
 
-dependencies-push-update-ci:
-	./dependencies-push-update.sh --ci
+dependencies-push-updates-ci:
+	./dependencies-push-updates.sh --ci
 
 
 # AUTHENTICATION
 
-login-dockerhub: need-env-DOCKERHUB_ACCESS_TOKEN
+login-dockerhub: need-env-DOCKERHUB_ACCESS_TOKEN need-clean-tree
 	echo "$$DOCKERHUB_ACCESS_TOKEN" | docker login -u ${REPO_USERNAME} --password-stdin
-
-# Obsolete rules for storing images in AWS ECR.
-need-aws-credentials: need-env-AWS_ACCESS_KEY_ID need-env-AWS_SECRET_ACCESS_KEY
-run-login-aws:
-	@# Login to AWS registry to be able to push. Do via dojo AWS image, so no need for installing AWS CLI.
-	eval $$(dojo -c Dojofile-aws "aws ecr get-login --region eu-west-1 --no-include-email || echo 'exit 1'")
-login-aws: need-aws-credentials
-	$(MAKE) --no-print-directory run-login-aws
 
 
 # UTILITY RULES
+
+# Images are tagged with HEAD, so publishing uncommitted changes would mislabel them.
+need-clean-tree:
+	@git diff --quiet HEAD -- || { echo "Error: uncommitted changes would be pushed as commit $(IMAGE_TAG)" >&2; exit 1; }
 
 need-env-%:
 	@if [ -z "$($*)" ]; then \

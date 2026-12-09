@@ -8,6 +8,26 @@ if ("--lambda" %in% args) {
 }
 source(package.list)
 
+# Dated Posit Package Manager snapshot of CRAN, so package versions are reproducible.
+# Bump the date (keeping it at least ~2 weeks old) to pick up newer package versions.
+cran.snapshot <- "2026-11-20"
+
+# On Ubuntu, Posit serves prebuilt Linux binaries, which avoids compiling packages from source
+# (slow, and noisy enough to overflow CI logs). Elsewhere (e.g. the AL2023 lambda image), use source.
+os.release <- if (file.exists("/etc/os-release")) readLines("/etc/os-release") else character(0)
+os.field <- function(name) sub(paste0("^", name, "="), "", grep(paste0("^", name, "="), os.release, value = TRUE))
+cran.repo <- if (identical(os.field("ID"), "ubuntu")) {
+  sprintf("https://packagemanager.posit.co/cran/__linux__/%s/%s", os.field("VERSION_CODENAME"), cran.snapshot)
+} else {
+  sprintf("https://packagemanager.posit.co/cran/%s", cran.snapshot)
+}
+# Posit only serves binaries to clients that identify their R version and platform.
+options(HTTPUserAgent = sprintf(
+  "R/%s R (%s)", getRversion(),
+  paste(getRversion(), R.version["platform"], R.version["arch"], R.version["os"])
+))
+cat("Installing from", cran.repo, "\n")
+
 cat("\nAttempting to load all R packages...\n")
 
 missing.packages <- list.of.packages[! vapply(
@@ -29,7 +49,7 @@ if (length(missing.packages) == 0) {
 } else {
   cat("At least one package failed to load. Installing missing packages:\n")
   print(missing.packages)
-  install.packages(missing.packages, repos = "https://cloud.r-project.org/")
+  install.packages(missing.packages, repos = cran.repo)
 
   cat("\nStatus: all packages installed. Loading them for verification...\n")
   for (package in list.of.packages) {

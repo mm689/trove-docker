@@ -1,24 +1,59 @@
-ARG BASE_IMAGE_TAG=latest
-ARG BASE_IMAGE=trovediary/trove-r-base:$BASE_IMAGE_TAG
-FROM --platform=linux/x86_64 $BASE_IMAGE
+ARG BASE_IMAGE
+FROM $BASE_IMAGE
 
 # Adds Dojo to the base R image, plus some default config.
 
 ENV TINI_VERSION=v0.19.0
-ADD https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /sbin/tini
+ADD --checksum=sha256:93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c \
+  https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /sbin/tini
 RUN chmod +x /sbin/tini
 
 # Install common Dojo scripts
-ENV DOJO_VERSION=0.13.3
+# DOJO_COMMIT is the commit the DOJO_VERSION tag points to; the clone is verified against it.
+ENV DOJO_VERSION=0.13.3 \
+  DOJO_COMMIT=d978b5c8fb1d53197b9f028e3438bc28db2bdd9b
 RUN apt-get update && \
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo git ca-certificates && \
-  git clone --depth 1 -b ${DOJO_VERSION} https://github.com/kudulab/dojo.git /tmp/dojo_git &&\
+  git clone --depth 1 -b ${DOJO_VERSION} https://github.com/kudulab/dojo.git /tmp/dojo_git && \
+  [ "$(git -C /tmp/dojo_git rev-parse HEAD)" = "${DOJO_COMMIT}" ] && \
+  # Ubuntu 26.04 images ship an 'ubuntu' user with the UID/GID (1000) dojo needs.
+  if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi && \
   /tmp/dojo_git/image_scripts/src/install.sh && \
-  rm -r /tmp/dojo_git && \
-  echo 'dojo ALL=(ALL) NOPASSWD: ALL' >>/etc/sudoers
+  rm -r /tmp/dojo_git
+
+# AWS CLI and Session Manager plugin, for SSH over SSM from the dev container (manual dev tasks).
+# Same versions and checksums as Dockerfile-composite-misc; update the two together.
+ENV AWS_CLI_VERSION=2.42.1 \
+  AWS_CLI_SHA256=ff2631c32c5db291b099600f404bc493454ec66c125ff4604625da90480c1f47 \
+  SSM_PLUGIN_VERSION=1.2.896.0 \
+  SSM_PLUGIN_SHA256=53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e
+# The composite image builds this file on top of composite-misc, which already has both.
+RUN if ! command -v aws >/dev/null; then \
+  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl unzip \
+  && rm -rf /var/lib/apt/lists/* \
+  && cd /tmp/ \
+  && curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_VERSION}.zip" -o "awscliv2.zip" \
+  && echo "${AWS_CLI_SHA256}  awscliv2.zip" | sha256sum -c - \
+  && unzip -q awscliv2.zip \
+  && ./aws/install \
+  && curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/${SSM_PLUGIN_VERSION}/ubuntu_64bit/session-manager-plugin.deb" -o "session-manager-plugin.deb" \
+  && echo "${SSM_PLUGIN_SHA256}  session-manager-plugin.deb" | sha256sum -c - \
+  && dpkg -i session-manager-plugin.deb \
+  && rm -rf ./aws awscliv2.zip session-manager-plugin.deb; \
+  fi \
+  && aws --version && session-manager-plugin --version
+
+# Bring in the host's AWS login, so AWS CLI calls work inside the container.
+RUN cat <<'EOF' >/etc/dojo.d/scripts/30-setup-aws-identity.sh && chmod +x /etc/dojo.d/scripts/30-setup-aws-identity.sh
+#!/bin/bash -e
+if [ -d "${dojo_identity}/.aws" ]; then
+  cp -r "${dojo_identity}/.aws" "${dojo_home}/"
+  chown -R dojo:dojo "${dojo_home}/.aws"
+fi
+EOF
 
 # Trust whatever's mounted into the image
-RUN git config --global --add safe.directory '*'
+RUN git config --system --add safe.directory /dojo/work
 WORKDIR /dojo/work
 
 ENTRYPOINT ["/sbin/tini", "-g", "--", "/usr/bin/entrypoint.sh"]

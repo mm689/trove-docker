@@ -1,0 +1,10 @@
+{
+  "name": "trove-node-tools",
+  "private": true,
+  "description": "Command-line tools preinstalled on the Node images, locked so every build gets the same dependency tree",
+  "dependencies": {
+    "db-migrate": "0.11.14",
+    "db-migrate-mysql": "3.2.1",
+    "newman": "6.2.3"
+  }
+}

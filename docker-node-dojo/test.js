@@ -13,4 +13,7 @@ const confirmSvg = (data) => {
         throw Error('SVG does not appear to be valid')
     }
 }
-graph.render({ use: 'dot', type: 'svg' }, confirmSvg)
+const failRender = (code, out, err) => {
+    throw Error(`dot exited with code ${code}: ${err}`)
+}
+graph.render({ use: 'dot', type: 'svg' }, confirmSvg, failRender)

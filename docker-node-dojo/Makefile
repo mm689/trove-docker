@@ -10,7 +10,7 @@ test:
 	db-migrate --version | grep 0\.11\.
 
 	# Test node itself can be run
-	yarn install --immutable
+	yarn install --frozen-lockfile
 	node test.js
 
 	# Test newman was successfully installed

@@ -20,10 +20,10 @@ if [[ $# -lt 1 ]]; then
     usage
 fi
 
-texcount=$(texcount.pl -merge -brief $@)
+texcount=$(texcount.pl -merge -brief "$@")
 
 if [[ -z "$flag" ]] || [[ $flag == "--total" ]]; then
-    eval "echo $(( $(echo "$texcount" | cut -d' ' -f1) ))"
+    echo "$(( $(echo "$texcount" | cut -d' ' -f1) ))"
 elif [[ "$flag" == "--raw" ]] || [[ "$flag" == "--texcount" ]]; then
     echo "$texcount"
 else
