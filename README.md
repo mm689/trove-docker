@@ -25,7 +25,7 @@ The images provided by this repository can be found on [DockerHub](https://hub.d
   1. _[circleci-,dojo-]_ `terraform` modules as per [composite-final](Dockerfile-composite-final), installed on both the above images
 
 ## Usage
-This repository is for generating images. Full details on the process of generating, testing and deploying them can be found in the [CircleCI](https://app.circleci.com/pipelines/github/mm689/trove-docker) [workflow spec](.circleci/config.yml) or [GoCD](https://www.gocd.org/) [pipeline spec](trove-docker.gocd.yml)). The main elements of these are:
+This repository is for generating images. Full details on the process of generating, testing and deploying them can be found in the [CircleCI](https://app.circleci.com/pipelines/github/mm689/trove-docker) [workflow spec](.circleci/config.yml). The main elements of these are:
 
 To build local images:
 - `make build` or `make build-docker-<image name>`

@@ -1,24 +1,30 @@
-ARG BASE_IMAGE=ubuntu:22.04
-FROM --platform=linux/x86_64 $BASE_IMAGE
+ARG BASE_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+FROM $BASE_IMAGE
 
 # Installs R and relevant R packages on a base Ubuntu image.
 
 SHELL ["/bin/bash", "-exo", "pipefail", "-c"]
 
 ENV TINI_VERSION=v0.19.0
-ADD https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /tini
+ADD --checksum=sha256:93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c \
+	https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /tini
 RUN chmod +x /tini
 
 # Install R and packages required for it and its packages' installation
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
-		software-properties-common \
+		ca-certificates \
 		wget \
     && apt-get clean
 
+# CRAN apt repository, with its signing key pinned by checksum (fingerprint E298A3A825C0D65DFD57CBB651716619E084DAB9).
 ENV R_BASE_VERSION=4.6.
-RUN wget -qO- https://cloud.r-project.org/bin/linux/ubuntu/marutter_pubkey.asc | tee -a /etc/apt/trusted.gpg.d/cran_ubuntu_key.asc \
-    && add-apt-repository "deb https://cloud.r-project.org/bin/linux/ubuntu $(lsb_release -cs)-cran40/" \
+RUN install -d -m 0755 /etc/apt/keyrings \
+	&& wget -qO /etc/apt/keyrings/cran_ubuntu_key.asc https://cloud.r-project.org/bin/linux/ubuntu/marutter_pubkey.asc \
+	&& echo "ffa734347fd95fd7393f575448ba5e52cf3137067db77224d4857863351e4e8f  /etc/apt/keyrings/cran_ubuntu_key.asc" | sha256sum -c - \
+	&& echo "deb [signed-by=/etc/apt/keyrings/cran_ubuntu_key.asc] https://cloud.r-project.org/bin/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME")-cran40/" \
+		>/etc/apt/sources.list.d/cran.list \
+	&& apt-get update \
 	\
 	&& export R_PACKAGE_VERSION=$(apt-cache policy r-base | grep -o "${R_BASE_VERSION//./\.}[^ ]*" -m 1) \
     && ([ -n "$R_PACKAGE_VERSION" ] || (echo "No R package version found matching ${R_BASE_VERSION}. Available:" >&2 && apt-cache policy r-base >&2 && false)) \
@@ -27,8 +33,10 @@ RUN wget -qO- https://cloud.r-project.org/bin/linux/ubuntu/marutter_pubkey.asc |
 		cmake \
 		# package systemfonts
 		fontconfig \
+		# P052, the free Palatino clone fontconfig substitutes for the graphs' "Palatino"
+		fonts-urw-base35 \
 		# packages ragg, systemfonts
-		libfreetype6-dev libpng-dev libtiff5-dev libjpeg-dev libwebp-dev \
+		libfreetype6-dev libpng-dev libtiff-dev libjpeg-dev libwebp-dev \
 		libcurl4-openssl-dev \
 		libfontconfig1-dev \
 		# package textshaping (for tidyverse)
@@ -39,15 +47,15 @@ RUN wget -qO- https://cloud.r-project.org/bin/linux/ubuntu/marutter_pubkey.asc |
 		libharfbuzz-dev \
 		# package textshaping (for tidyverse)
 		libjpeg-dev \
-		# package RMariaDB
-		libmariadb-dev \
+		# package RMariaDB: Posit's prebuilt binary links against MySQL's client library
+		libmysqlclient24 \
 		# package textshaping (for tidyverse)
 		libpng-dev \
 		libsodium-dev \
 		# package httr
 		libssl-dev \
 		# package textshaping (for tidyverse)
-		libtiff5-dev \
+		libtiff-dev \
 		# package fs (for tidyverse)
 		libuv1-dev \
 		libxml2-dev \
@@ -58,7 +66,7 @@ RUN wget -qO- https://cloud.r-project.org/bin/linux/ubuntu/marutter_pubkey.asc |
 		r-base=$R_PACKAGE_VERSION \
 		r-base-dev=$R_PACKAGE_VERSION \
 		r-recommended=$R_PACKAGE_VERSION \
-		ssh-client \
+		openssh-client \
 	&& apt-get clean
 
 # Install all R packages

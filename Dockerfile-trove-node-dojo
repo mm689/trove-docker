@@ -1,21 +1,26 @@
 ARG BASE_IMAGE_TAG=latest
-FROM --platform=linux/x86_64 trovediary/trove-node-base:$BASE_IMAGE_TAG
+FROM trovediary/trove-node-base:$BASE_IMAGE_TAG
 
 # Note: this image is not currently used in the composite image.
 # It merely installs dojo on a base.
 
 ENV TINI_VERSION=v0.19.0
-ADD https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /sbin/tini
+ADD --checksum=sha256:93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c \
+  https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /sbin/tini
 RUN chmod +x /sbin/tini
 
 # Install common Dojo scripts
-ENV DOJO_VERSION=0.13.3
+# DOJO_COMMIT is the commit the DOJO_VERSION tag points to; the clone is verified against it.
+ENV DOJO_VERSION=0.13.3 \
+  DOJO_COMMIT=d978b5c8fb1d53197b9f028e3438bc28db2bdd9b
 RUN apt-get update && \
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo git ca-certificates && \
-  git clone --depth 1 -b ${DOJO_VERSION} https://github.com/kudulab/dojo.git /tmp/dojo_git &&\
+  git clone --depth 1 -b ${DOJO_VERSION} https://github.com/kudulab/dojo.git /tmp/dojo_git && \
+  [ "$(git -C /tmp/dojo_git rev-parse HEAD)" = "${DOJO_COMMIT}" ] && \
+  # Ubuntu 26.04 images ship an 'ubuntu' user with the UID/GID (1000) dojo needs.
+  if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi && \
   /tmp/dojo_git/image_scripts/src/install.sh && \
-  rm -r /tmp/dojo_git && \
-  echo 'dojo ALL=(ALL) NOPASSWD: ALL' >>/etc/sudoers
+  rm -r /tmp/dojo_git
 
 # Trust whatever's mounted into the image
 RUN git config --global --add safe.directory '*'

@@ -11,3 +11,4 @@ docker-tex-dojo/*
 .terraform
 *.log
 test-output.*
+digests/

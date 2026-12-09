@@ -1,5 +1,5 @@
 ARG BASE_IMAGE
-FROM --platform=linux/amd64 $BASE_IMAGE
+FROM $BASE_IMAGE
 ARG USERNAME='dojo'
 
 ENV PLATFORM=linux_amd64
@@ -7,16 +7,25 @@ ENV PLATFORM=linux_amd64
 # Final-stage prep that works differently depending on if we're building dojo or CircleCI image
 
 # Preinstall terraform plugins
+# Format: name=version=sha256, the sha256 being the linux_amd64 zip's line in HashiCorp's signed
+# terraform-provider-<name>_<version>_SHA256SUMS (also the zh: hash in .terraform.lock.hcl).
 ENV TF_PLUGIN_CACHE_DIR="/home/${USERNAME}/.terraform.d/plugins-cache"
-RUN export PACKAGES="aws=6.25.0 local=2.6.1 external=2.3.5 time=0.13.1" \
-  && for packageversion in $PACKAGES; do \
-    PACKAGE=${packageversion%%=*}; \
-    VERSION=${packageversion#*=}; \
+RUN export PACKAGES=" \
+    aws=6.73.0=2ba661a4a782fba053c411ce4d828dc148d7ed3998d073a28370a559400b1578 \
+    local=2.9.1=a8ea1c155bd5e0d695a28d3c0e2f542de8844e1791ea021f015a3f08e1c059e1 \
+    external=2.4.2=0b51793be4f66934a3666339e44c01fd56e1c6a56256dfc66d1cb391584b4c2f \
+    time=0.14.2=0aa1028d91041f4dceba193e3707dac57358d0063d97e20700e554758b67baca" \
+  && for packagespec in $PACKAGES; do \
+    PACKAGE=${packagespec%%=*}; \
+    VERSION=${packagespec#*=}; VERSION=${VERSION%%=*}; \
+    SHA256=${packagespec##*=}; \
+    ZIP=terraform-provider-${PACKAGE}_${VERSION}_${PLATFORM}.zip; \
     echo "Installing package ${PACKAGE} at version ${VERSION}..." && \
-    wget --no-verbose https://releases.hashicorp.com/terraform-provider-${PACKAGE}/${VERSION}/terraform-provider-${PACKAGE}_${VERSION}_${PLATFORM}.zip && \
-    unzip terraform-provider-${PACKAGE}_${VERSION}_${PLATFORM}.zip -d terraform-provider-${PACKAGE} && \
-    rm terraform-provider-${PACKAGE}_${VERSION}_${PLATFORM}.zip && \
+    wget --no-verbose https://releases.hashicorp.com/terraform-provider-${PACKAGE}/${VERSION}/${ZIP} && \
+    echo "${SHA256}  ${ZIP}" | sha256sum -c - && \
+    # Unpack the whole zip (as terraform does), so the cached dir matches the lock file's h1: hash.
     mkdir -p $TF_PLUGIN_CACHE_DIR/registry.terraform.io/hashicorp/${PACKAGE}/${VERSION}/${PLATFORM} && \
-    mv terraform-provider-${PACKAGE}/terraform-provider* $TF_PLUGIN_CACHE_DIR/registry.terraform.io/hashicorp/${PACKAGE}/${VERSION}/${PLATFORM}; \
+    unzip ${ZIP} -d $TF_PLUGIN_CACHE_DIR/registry.terraform.io/hashicorp/${PACKAGE}/${VERSION}/${PLATFORM} && \
+    rm ${ZIP} || exit 1; \
   done \
   && chown -R $USERNAME:$USERNAME $TF_PLUGIN_CACHE_DIR

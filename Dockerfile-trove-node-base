@@ -1,12 +1,14 @@
-ARG BASE_IMAGE=ubuntu:22.04
-FROM --platform=linux/x86_64 $BASE_IMAGE
+ARG BASE_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+FROM $BASE_IMAGE
 
 # This file installs node.js, and a load of packages, on a base Ubuntu image.
 
 SHELL ["/bin/bash", "-exo", "pipefail", "-c"]
 
-ENV NODE_VERSION 24.11.1
-ENV NVM_VERSION=0.40.3
+# Official Node.js binary tarball. To upgrade, take the linux-x64.tar.gz line from
+# https://nodejs.org/dist/v<version>/SHASUMS256.txt (after checking its .sig).
+ENV NODE_VERSION=24.22.3
+ENV NODE_SHA256=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2
 RUN apt-get update \
 	# install general utilities used during node-related processes
 	&& apt-get install --no-install-recommends -y \
@@ -19,22 +21,19 @@ RUN apt-get update \
 		netcat-traditional \
 		wget \
 	&& apt-get clean \
-	# Install node via nvm
-	&& export NVM_DIR=/usr/local \
-	&& (curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v${NVM_VERSION}/install.sh | bash) \
-	&& source $NVM_DIR/nvm.sh && nvm install ${NODE_VERSION} \
-	&& nvm use v${NODE_VERSION} \
-	&& nvm alias default v${NODE_VERSION} \
-	&& rm -rf $NVM_DIR/.cache \
-	# Alias all executables. We only directly use 'node' but 'npm' can be accessed by modules.
-	&& ln -s $NVM_DIR/versions/node/v${NODE_VERSION}/bin/node /usr/local/bin/node \
-	&& ln -s $NVM_DIR/versions/node/v${NODE_VERSION}/bin/npm /usr/local/bin/npm \
-	&& ln -s $NVM_DIR/versions/node/v${NODE_VERSION}/bin/npx /usr/local/bin/npx \
-	&& ln -s $NVM_DIR/versions/node/v${NODE_VERSION}/bin/corepack /usr/local/bin/corepack
+	# Install node from the official tarball (provides node, npm, npx and corepack in /usr/local/bin)
+	&& curl -fsSL -o /tmp/node.tar.gz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" \
+	&& echo "${NODE_SHA256}  /tmp/node.tar.gz" | sha256sum -c - \
+	&& tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \
+		--exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md' \
+	&& rm /tmp/node.tar.gz \
+	&& node --version && npm --version && npx --version && corepack --version
 
 # Install yarn
-ENV YARN_VERSION 1.22.22
-RUN curl -L -o yarn.tar.gz "https://yarnpkg.com/downloads/${YARN_VERSION}/yarn-v${YARN_VERSION}.tar.gz" && \
+ENV YARN_VERSION=1.22.22
+ENV YARN_SHA256=88268464199d1611fcf73ce9c0a6c4d44c7d5363682720d8506f6508addf36a0
+RUN curl -fsSL -o yarn.tar.gz "https://yarnpkg.com/downloads/${YARN_VERSION}/yarn-v${YARN_VERSION}.tar.gz" && \
+	echo "${YARN_SHA256}  yarn.tar.gz" | sha256sum -c - && \
 	tar -xzf yarn.tar.gz -C /opt/ && \
 	rm yarn.tar.gz && \
 	ln -s /opt/yarn-v${YARN_VERSION}/bin/yarn /usr/local/bin/yarn && \
@@ -42,6 +41,6 @@ RUN curl -L -o yarn.tar.gz "https://yarnpkg.com/downloads/${YARN_VERSION}/yarn-v
 
 # Preinstall packages whose binaries need to be accessible from the terminal
 RUN yarn global add \
-	db-migrate@^0.11.14 \
-	db-migrate-mysql@^3.0.0 \
-	newman@^6.1.3
+	db-migrate@0.11.14 \
+	db-migrate-mysql@3.2.1 \
+	newman@6.2.3

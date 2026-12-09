@@ -3,7 +3,12 @@
 # Check for any updates to package lists.
 
 rm -rf trove
-git clone --depth 1 git@github.com:mm689/trove.git trove
+if [[ -n "$GIT_IDENTITY_TROVE" ]]; then
+  # CircleCI holds a deploy key per repo, so name the one for trove.
+  ssh-agent bash -c "ssh-add $GIT_IDENTITY_TROVE && git clone --depth 1 git@github.com:mm689/trove.git trove"
+else
+  git clone --depth 1 git@github.com:mm689/trove.git trove
+fi
 
 # Retrieve package-list.r from the trove repo (with comments from this repo).
 cp -p package-list.r package-list.trove-docker.r

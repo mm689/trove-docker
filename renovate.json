@@ -1,0 +1,21 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests"
+  ],
+  "minimumReleaseAge": "14 days",
+  "enabledManagers": ["dockerfile", "circleci"],
+  "packageRules": [
+    {
+      "description": "Group base image digest refreshes into one PR",
+      "matchUpdateTypes": ["digest", "pinDigest"],
+      "groupName": "base image digests"
+    },
+    {
+      "description": "Our own images are referenced by commit tag and updated by the pipeline",
+      "matchPackageNames": ["trovediary/**"],
+      "enabled": false
+    }
+  ]
+}

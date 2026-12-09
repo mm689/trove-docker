@@ -5,7 +5,8 @@ set -o errexit
 $(dirname $0)/test.r
 
 echo "Checking all R packages can be loaded..."
-LAMBDA_FLAG="$(which yum && echo "--lambda" || echo "")"
+# The lambda image is Amazon Linux (yum/microdnf); the others are Ubuntu.
+LAMBDA_FLAG="$( (command -v yum || command -v microdnf) >/dev/null && echo "--lambda" || echo "")"
 ./package-install.r --validate $LAMBDA_FLAG
 
 echo -n "Checking error messages are in English... "

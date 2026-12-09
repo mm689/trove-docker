@@ -1,4 +1,4 @@
-FROM --platform=linux/x86_64 ubuntu:noble
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Based on https://github.com/blang/latex-docker/blob/master/Dockerfile.ubuntu
@@ -11,11 +11,14 @@ RUN apt-get update -q && apt-get install -qy \
     && rm -rf /var/lib/apt/lists/*
 
 ENV TINI_VERSION=v0.19.0
-ADD https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /tini
+ADD --checksum=sha256:93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c \
+  https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /tini
 RUN chmod +x /tini
 
 # Install packages and Dojo scripts
-ENV DOJO_VERSION=0.13.3
+# DOJO_COMMIT is the commit the DOJO_VERSION tag points to; the clone is verified against it.
+ENV DOJO_VERSION=0.13.3 \
+  DOJO_COMMIT=d978b5c8fb1d53197b9f028e3438bc28db2bdd9b
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -27,6 +30,7 @@ RUN apt-get update \
   && apt-get clean \
   && sudo deluser ubuntu \
   && git clone --depth 1 -b ${DOJO_VERSION} https://github.com/kudulab/dojo.git /tmp/dojo_git \
+  && [ "$(git -C /tmp/dojo_git rev-parse HEAD)" = "${DOJO_COMMIT}" ] \
   && /tmp/dojo_git/image_scripts/src/install.sh \
   && rm -r /tmp/dojo_git
 
@@ -37,10 +41,12 @@ RUN apt-get update \
 COPY docker-tex-dojo/wordcount /usr/bin/
 
 ENV TEXCOUNT_VERSION=3_2_0_41 \
+    TEXCOUNT_SHA256=dd890434f4a1383fdaaf18085e9f3291b0f3563d29ce6eeb126bd83e1339d6e6 \
     LC_CTYPE=C \
     LC_ALL=C \
     LANG=C
-RUN curl https://app.uio.no/ifi/texcount/download.php?file=texcount_${TEXCOUNT_VERSION}.zip -o texcount.zip \
+RUN curl -fsSL "https://app.uio.no/ifi/texcount/download.php?file=texcount_${TEXCOUNT_VERSION}.zip" -o texcount.zip \
+    && echo "${TEXCOUNT_SHA256}  texcount.zip" | sha256sum -c - \
     && unzip texcount.zip -d texcount \
     && mv texcount/texcount.pl /usr/bin/ \
     && rm -rf texcount/ \

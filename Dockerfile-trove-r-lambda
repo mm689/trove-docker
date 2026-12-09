@@ -1,34 +1,41 @@
-FROM amazon/aws-lambda-provided:al2.2026.05.05.20-x86_64 AS build
+FROM public.ecr.aws/lambda/provided:al2023.2026.11.20.12-x86_64@sha256:2446e482fab8c7d9541538c3ec625e5312f972a8bbdf5fec88312955b00302fa AS build
 
 # Based on https://cran.r-project.org/doc/manuals/R-admin.html#Installation
 
-# NB in case of a missing file error, consider `yum whatprovides '*/<filename>'
+# NB in case of a missing file error, consider `dnf provides '*/<filename>'` (in a full AL2023 image).
 
 SHELL ["/bin/bash", "-exo", "pipefail", "-c"]
 
-ENV R_VERSION=4.5.1 \
+# R_SHA256 is computed from the CRAN source tarball (CRAN doesn't publish checksums).
+ENV R_VERSION=4.6.2 \
+    R_SHA256=c297040f6392b1dac6e5c0eb398422cfdaedf540ae2205edb9ad0d10cb10ee00 \
     LANG=en_GB.UTF-8 \
     LC_ALL=en_GB.UTF-8 \
     LC_MESSAGES=en_GB.UTF-8
-# NOTE if R fails to find en_GB.UTF-8, add the glibc-langpack-en package below
 
 RUN echo "Downloading R installation package..." \
-    && yum install -y wget \
-    && wget https://cran.r-project.org/src/base/R-4/R-${R_VERSION}.tar.gz -O /tmp/R.tar.gz
+    && curl -fsSL https://cran.r-project.org/src/base/R-4/R-${R_VERSION}.tar.gz -o /tmp/R.tar.gz \
+    && echo "${R_SHA256}  /tmp/R.tar.gz" | sha256sum -c -
 
-RUN echo "Installing packages required to build R..." \
-    && yum install -y \
+RUN echo "Installing packages required to build R and its packages..." \
+    && microdnf install -y \
         bzip2-devel \
         # C and C++ compilation
         clang \
-        curl-devel \
+        findutils \
         # Fortran compilation
         gcc-gfortran \
         git \
+        gzip \
         # image support is built into R, before even thinking of package installation
-        libjpeg-devel \
+        libjpeg-turbo-devel \
+        libpng-devel \
+        libtiff-devel \
         libX11-devel \
         libXt-devel \
+        # Unicode support in R
+        libicu-devel \
+        libcurl-devel \
         make \
         pango-devel \
         pcre2-devel \
@@ -36,13 +43,25 @@ RUN echo "Installing packages required to build R..." \
         tar \
         which \
         xz-devel \
-        zlib-devel
+        zlib-devel \
+        # R packages: RMariaDB
+        mariadb-connector-c-devel \
+        # R packages: openssl (used by httr)
+        openssl-devel \
+        # R packages: systemfonts, textshaping (svglite), ragg
+        fontconfig-devel \
+        freetype-devel \
+        fribidi-devel \
+        harfbuzz-devel \
+        libwebp-devel \
+    && microdnf clean all
 
 RUN echo "Installing R..." \
-    && tar -xvf /tmp/R.tar.gz -C /usr/local/ \
+    && tar -xf /tmp/R.tar.gz -C /usr/local/ \
+    && rm /tmp/R.tar.gz \
     && mv /usr/local/R-${R_VERSION} /usr/local/R-pinned \
     && (cd /usr/local/R-pinned \
-        && CC=clang CXX=clang++ ./configure --enable-R-shlib \
+        && CC=clang CXX=clang++ ./configure --enable-R-shlib --disable-openmp \
         && make -j"$(nproc)") \
     && ln -s /usr/local/R-pinned/bin/R /usr/local/bin/R \
     && ln -s /usr/local/R-pinned/bin/Rscript /usr/local/bin/Rscript
@@ -52,37 +71,9 @@ RUN echo "Validating R installation..." \
     && ls /usr/local/R-pinned/lib/libR.so \
     && (cd /usr/local/R-pinned && make check)
 
-RUN echo "Installing MariaDB and OpenSSL dependencies for R packages..." \
-    && echo -e "[mariadb]\nname=MariaDB\nbaseurl=https://mirror.mariadb.org/yum/11.4/rhel/7/x86_64/\ngpgkey=https://mirror.mariadb.org/yum/RPM-GPG-KEY-MariaDB\ngpgcheck=1" > /etc/yum.repos.d/mariadb.repo \
-    && yum install -y MariaDB-devel \
-    && Rscript -e 'install.packages("RMariaDB", repos="https://cloud.r-project.org")' \
-    && yum remove -y MariaDB-devel \
-    && Rscript -e 'library(RMariaDB)' \
-    # httr requires openssl R package, which needs openssl11-devel
-    && yum install -y openssl11-devel
-
-ENV FREETYPE_VERSION=2.13.1 \
-    WEBP_VERSION=1.6.0
-ENV CUSTOM_LIBS=" \
-    https://download.savannah.gnu.org/releases/freetype/freetype-${FREETYPE_VERSION}.tar.gz \
-    https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-${WEBP_VERSION}.tar.gz"
-
-RUN echo "Compiling some dependencies from source..." \
-    && set -x \
-    && for file in $CUSTOM_LIBS; do \
-        cd $(tempfile -d) \
-        && wget $file -O ./library.tar.gz \
-        && tar -xzf ./library.tar.gz -C . \
-        && rm ./library.tar.gz \
-        && cd $(ls | head -1) \
-        && ./configure --prefix=/usr \
-        && make -j"$(nproc)" \
-        && make install || (exit 1); \
-    done
-
 # NOTE: if packages fail to install due to missing system libraries, they often don't output nice
 # error messages in this script. If the same packages complain in Dockerfile-trove-r-base, consider
-# adding *here* the yum libraries specified in *that* error message.
+# adding *here* the -devel libraries specified in *that* error message.
 
 WORKDIR /lambda/
 COPY ./package-list.lambda.r ./package-install.r /lambda/
@@ -96,35 +87,45 @@ RUN echo "Reproducing error messages for any failed R packages..." \
     && Rscript ./package-install.r
 
 
-FROM amazon/aws-lambda-provided:al2.2026.05.05.20-x86_64
+FROM public.ecr.aws/lambda/provided:al2023.2026.11.20.12-x86_64@sha256:2446e482fab8c7d9541538c3ec625e5312f972a8bbdf5fec88312955b00302fa
 
-# Install core library files via packages
-RUN echo -e "[mariadb]\nname=MariaDB\nbaseurl=https://mirror.mariadb.org/yum/11.4/rhel/7/x86_64/\ngpgkey=https://mirror.mariadb.org/yum/RPM-GPG-KEY-MariaDB\ngpgcheck=1" > /etc/yum.repos.d/mariadb.repo \
-    && yum install -y \
+SHELL ["/bin/bash", "-exo", "pipefail", "-c"]
+
+# Install runtime libraries for R and its packages (the -devel packages' counterparts from the build stage)
+RUN microdnf install -y \
         # much of R needs fortran
         libgfortran \
+        libquadmath \
+        readline \
+        libxml2 \
+        # Unicode support
+        libicu \
         # needed for image generation
+        libjpeg-turbo \
+        libpng \
         libtiff \
         libXt \
-        # for RMariaDB - use MariaDB 11.4 runtime libs to match build stage
-        MariaDB-shared \
-        # for R openssl package (used by httr)
-        openssl11-libs \
+        # for RMariaDB
+        mariadb-connector-c \
         # for svg support
         pango \
+        # for systemfonts, textshaping, ragg
+        freetype \
+        fribidi \
+        harfbuzz \
+        libwebp \
         # provides fc-cache, used below to pre-build the font cache
         fontconfig \
+        # P052, the free Palatino clone fontconfig substitutes for the graphs' "Palatino"
+        urw-base35-p052-fonts \
         # perl compatible regexes are needed by R in general
         pcre2 \
         # for internal package loading
         which \
-    && yum clean all \
-    && rm -rf /var/cache/yum
+    && microdnf clean all \
+    && rm -rf /var/cache/dnf
 
-# Alternatively, copy over core library files.
-# (use `yum whatprovides */libicuuc.so` to see what packages could replace this.)
-COPY --from=build /usr/lib64/libicu*.so.* /usr/lib64/
-COPY --from=build /usr/local/R-pinned/modules/R_X11.so /usr/local/R-pinned/modules/R_X11.so
+COPY --from=build /usr/local/R-pinned/modules /usr/local/R-pinned/modules
 
 # Copy minimal but complete R installation
 COPY --from=build /usr/local/R-pinned/bin /usr/local/R-pinned/bin
@@ -141,11 +142,14 @@ ENV TZ=UTC \
     LC_MESSAGES=en_GB.UTF-8
 
 WORKDIR /lambda/
-COPY ./package-list.lambda.r /lambda/
+COPY ./package-list.lambda.r ./package-install.r /lambda/
 
-# Pre-build the font cache (the runtime filesystem is read-only) and validate
-# SVG rendering, so a broken graphics stack fails the build instead of the itests.
+# Pre-build the font cache (the runtime filesystem is read-only) and validate that every package
+# loads with only the runtime libraries, and that SVG rendering works, so a broken graphics stack
+# fails the build instead of the itests.
 RUN mv package-list.lambda.r package-list.r \
+    && Rscript ./package-install.r --validate \
+    && rm package-install.r \
     && fc-cache -f \
     && Rscript \
         -e 'suppressMessages({ library(ggplot2); library(svglite) })' \
