@@ -4,15 +4,24 @@ workflows:
 
   trove-docker:
     jobs:
-      - check-for-updates
+      # Write access to GitHub is only for main: the push-commits contexts are restricted to it.
+      - check-for-updates:
+          context:
+            - trove-push-commits
+            - trove-docker-push-commits
+          filters:
+            branches:
+              only: main
 
       - build-r-base:
+          context: trove-docker-push-images
           requires:
             - check-for-updates
       - test-r-base:
           requires:
             - build-r-base
       - build-r-dojo:
+          context: trove-docker-push-images
           requires:
             - test-r-base
       - test-r-dojo:
@@ -20,6 +29,7 @@ workflows:
             - build-r-dojo
 
       - build-r-lambda:
+          context: trove-docker-push-images
           requires:
             - check-for-updates
       - test-r-lambda:
@@ -27,12 +37,14 @@ workflows:
             - build-r-lambda
 
       - build-node-base:
+          context: trove-docker-push-images
           requires:
             - check-for-updates
       - test-node-base:
           requires:
             - build-node-base
       - build-node-dojo:
+          context: trove-docker-push-images
           requires:
             - test-node-base
       - test-node-dojo:
@@ -40,6 +52,7 @@ workflows:
             - build-node-dojo
 
       - build-composite:
+          context: trove-docker-push-images
           requires:
             - check-for-updates
       - test-composite:
@@ -47,6 +60,7 @@ workflows:
             - build-composite
 
       - build-tex-dojo:
+          context: trove-docker-push-images
           requires:
             - check-for-updates
       - test-tex-dojo:
@@ -54,6 +68,7 @@ workflows:
             - build-tex-dojo
 
       - update-trove:
+          context: trove-push-commits
           requires:
             - test-r-dojo
             - test-r-lambda
@@ -153,6 +168,8 @@ jobs:
       GIT_COMMITTER_EMAIL: trove-docker@app.circleci.com
     steps:
       - checkout
+      - attach_workspace:
+          at: .
       - install-dojo
       - add-keys
       - run: make dependencies-push-update-ci
@@ -178,6 +195,10 @@ commands:
       - checkout
       - run:
           command: make push-docker-<< parameters.image >>
+      - persist_to_workspace:
+          root: .
+          paths:
+            - digests
 
   test-docker-image:
     parameters:
@@ -195,31 +216,41 @@ commands:
       - run:
           name: Install dojo
           command: |
-            version="0.13.0"
+            version="0.13.3"
+            sha256="702c9d5f66c4b87f4c950794794fa9fd7a1f1cefa045841805ccb2b8250d5364"
             wget -O /tmp/dojo https://github.com/kudulab/dojo/releases/download/${version}/dojo_linux_amd64
+            echo "${sha256}  /tmp/dojo" | sha256sum -c -
             chmod +x /tmp/dojo
             sudo mv /tmp/dojo /usr/bin/dojo
 
   add-keys:
     steps:
-      - add_ssh_keys:
-          fingerprints:
-            - "23:f6:1d:ca:a2:66:5e:a8:27:75:ce:e6:fa:f7:e5:ae"
-            - "73:5c:48:94:de:82:ed:7b:3f:0d:51:06:54:3a:e6:ff"
+      - run:
+          name: Install deploy keys from the push-commits contexts
+          command: |
+            mkdir -p ~/.ssh && chmod 700 ~/.ssh
+            umask 077
+            if [ -n "$TROVE_DEPLOY_KEY" ]; then echo "$TROVE_DEPLOY_KEY" | base64 -d >~/.ssh/trove-deploy-key; fi
+            if [ -n "$TROVE_DOCKER_DEPLOY_KEY" ]; then echo "$TROVE_DOCKER_DEPLOY_KEY" | base64 -d >~/.ssh/trove-docker-deploy-key; fi
 
 ##########
 
 executors:
   trove-docker:
     docker:
-      - image: cimg/base:2023.02
+      - image: cimg/base:2026.11@sha256:4e57f523172e8f5bbf9cb57393b80c964ac0e6c75ee70ebd8c980d11bb503c01
     environment:
       GIT_AUTHOR_NAME: CircleCI workflow
       GIT_AUTHOR_EMAIL: trove-docker@app.circleci.com
       GIT_COMMITTER_NAME: CircleCI workflow
       GIT_COMMITTER_EMAIL: trove-docker@app.circleci.com
-      GIT_IDENTITY_TROVE_DOCKER: /home/circleci/.ssh/id_rsa_735c4894de82ed7b3f0d5106543ae6ff
+      GIT_IDENTITY_TROVE: /home/circleci/.ssh/trove-deploy-key
+      GIT_IDENTITY_TROVE_DOCKER: /home/circleci/.ssh/trove-docker-deploy-key
 
   trove-machine:
     machine:
-      image: ubuntu-2204:2023.02.1
+      # https://circleci.com/developer/images?imageType=machine
+      image: ubuntu-2404:2026.11.1
+    environment:
+      # CircleCI's partial checkout can't give buildx the commit info it labels images with; skip it rather than warn.
+      BUILDX_GIT_INFO: "0"

@@ -1,28 +1,41 @@
 ARG BASE_IMAGE
-FROM --platform=linux/x86_64 $BASE_IMAGE
+FROM $BASE_IMAGE
 
 # Tools found only on the composite, without their own bespoke images
 
-# Terraform repository
-RUN (curl -fsSL https://apt.releases.hashicorp.com/gpg | apt-key add -) && \
-  apt-add-repository "deb [arch=$(dpkg --print-architecture)] https://apt.releases.hashicorp.com $(lsb_release -cs) main"
+SHELL ["/bin/bash", "-exo", "pipefail", "-c"]
 
-ENV AWS_CLI_VERSION=2.32.12
+# Terraform repository, with its signing key pinned by checksum (fingerprint D55C0D1AC78A8D8126CB631CFC9CA96ACA026560).
+RUN install -d -m 0755 /etc/apt/keyrings \
+  && curl -fsSL -o /etc/apt/keyrings/hashicorp.asc https://apt.releases.hashicorp.com/gpg \
+  && echo "1df7d66b79352bab45388511079f74987568672a8ed6395053a050b61f6c5430  /etc/apt/keyrings/hashicorp.asc" | sha256sum -c - \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/hashicorp.asc] https://apt.releases.hashicorp.com $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
+    >/etc/apt/sources.list.d/hashicorp.list
+
+# AWS CLI checksum: computed from the zip after verifying its PGP signature (see AWS CLI install docs).
+# Session Manager plugin checksum: from the versioned S3 download.
+ENV AWS_CLI_VERSION=2.42.1 \
+  AWS_CLI_SHA256=ff2631c32c5db291b099600f404bc493454ec66c125ff4604625da90480c1f47 \
+  SSM_PLUGIN_VERSION=1.2.896.0 \
+  SSM_PLUGIN_SHA256=53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e
 RUN cd /tmp/ \
-  && curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_VERSION}.zip" -o "awscliv2.zip" \
+  && curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_VERSION}.zip" -o "awscliv2.zip" \
+  && echo "${AWS_CLI_SHA256}  awscliv2.zip" | sha256sum -c - \
   && unzip -q awscliv2.zip \
   && ./aws/install \
-  && curl "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o "session-manager-plugin.deb" \
+  && curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/${SSM_PLUGIN_VERSION}/ubuntu_64bit/session-manager-plugin.deb" -o "session-manager-plugin.deb" \
+  && echo "${SSM_PLUGIN_SHA256}  session-manager-plugin.deb" | sha256sum -c - \
   && dpkg -i session-manager-plugin.deb \
-  && rm -rf ./aws awscliv2.zip session-manager-plugin.deb
+  && rm -rf ./aws awscliv2.zip session-manager-plugin.deb \
+  && aws --version && session-manager-plugin --version
 
 # These lines will show what versions of these tools are available.
 # RUN apt-cache policy ansible && false
 # RUN apt-cache policy terraform && false
 
 # repository packages
-ENV TERRAFORM_VERSION=1.14.1-1
-ENV ANSIBLE_VERSION=2.10.7+merged+base+2.10.8+dfsg-1
+ENV TERRAFORM_VERSION=1.17.2-1
+ENV ANSIBLE_VERSION=13.1.0+dfsg-1ubuntu1
 RUN apt-get update && \
   apt-get install --no-install-recommends -y \
     ansible=${ANSIBLE_VERSION} \
@@ -31,12 +44,10 @@ RUN apt-get update && \
   && rm -rf /var/lib/apt/lists/*
 
 
-SHELL ["/bin/bash", "-exo", "pipefail", "-c"]
-
 # Install Chromium browser for smoke tests (Playwright installed at test time).
 # Install playwright temporarily to download chromium, then uninstall to avoid duplication.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-RUN npm install -g playwright@1.50.0 \
+RUN npm install -g playwright@1.65.1 \
     && npx playwright install --with-deps chromium \
     && npm uninstall -g playwright \
     && chmod -R 755 /opt/ms-playwright
